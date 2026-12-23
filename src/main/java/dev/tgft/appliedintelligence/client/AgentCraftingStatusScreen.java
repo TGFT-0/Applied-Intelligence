@@ -31,6 +31,7 @@ public final class AgentCraftingStatusScreen extends CraftingStatusScreen {
   private AE2Button steeringSend;
   private SteeringDraft steeringDraft;
   private String steeringJob = "", steeringTurn = "";
+  private String steeringNotice = "";
   private boolean composerVisible, syncingInput, steeringAmbiguous;
   private final Map<String, AgentQuestionScreen> questionScreens = new HashMap<>();
   private final Map<String, net.minecraft.resources.ResourceLocation> imageThumbnails =
@@ -51,6 +52,7 @@ public final class AgentCraftingStatusScreen extends CraftingStatusScreen {
   private final Map<Long, CraftingStatusEntry> entries = new LinkedHashMap<>();
   private final Scrollbar tableScroll, listScroll;
   private final AgentStepTable table;
+  private List<CraftingStatusEntry> tableRows = List.of();
   private JsonArray jobs = new JsonArray();
   private JsonObject detail;
   private long nextPoll, pollSent;
@@ -115,7 +117,7 @@ public final class AgentCraftingStatusScreen extends CraftingStatusScreen {
         });
     steeringSend =
         addRenderableWidget(
-            new AE2Button(
+            new TerminalUi.PrimaryButton(
                 leftPos + 161,
                 topPos + 134,
                 52,
@@ -312,14 +314,6 @@ public final class AgentCraftingStatusScreen extends CraftingStatusScreen {
     var result = new ArrayList<>(entries.values());
     Collections.sort(result);
     var job = matchingDetail();
-    if (job != null && job.has("question") && !job.get("question").isJsonNull()) {
-      var stack = new ItemStack(Items.WRITABLE_BOOK);
-      var tag = new CompoundTag();
-      tag.putBoolean("ai_question", true);
-      stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
-      stack.set(DataComponents.CUSTOM_NAME, label("question_waiting"));
-      result.addFirst(new CraftingStatusEntry(-1000, AEItemKey.of(stack), 0, 1, 0));
-    }
     if (job != null && job.has("images") && !job.getAsJsonArray("images").isEmpty()) {
       var stack = new ItemStack(Items.PAINTING);
       var tag = new CompoundTag();
@@ -330,6 +324,14 @@ public final class AgentCraftingStatusScreen extends CraftingStatusScreen {
           DataComponents.CUSTOM_NAME,
           label("image_collection", job.getAsJsonArray("images").size()));
       result.addFirst(new CraftingStatusEntry(-1001, AEItemKey.of(stack), 0, 1, 0));
+    }
+    if (job != null && job.has("question") && !job.get("question").isJsonNull()) {
+      var stack = new ItemStack(Items.WRITABLE_BOOK);
+      var tag = new CompoundTag();
+      tag.putBoolean("ai_question", true);
+      stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+      stack.set(DataComponents.CUSTOM_NAME, label("question_waiting"));
+      result.addFirst(new CraftingStatusEntry(-1000, AEItemKey.of(stack), 0, 1, 0));
     }
     if (job == null || !job.has("progress")) return result;
     var progress = job.getAsJsonObject("progress");
@@ -403,7 +405,8 @@ public final class AgentCraftingStatusScreen extends CraftingStatusScreen {
     updateSteering();
     int visibleRows = composerVisible ? 4 : 6;
     tableScroll.setHeight(composerVisible ? 91 : 137);
-    tableScroll.setRange(0, Math.max(0, (rows().size() + 2) / 3 - visibleRows), 1);
+    tableRows = rows();
+    tableScroll.setRange(0, Math.max(0, (tableRows.size() + 2) / 3 - visibleRows), 1);
   }
 
   private void updateSteering() {
@@ -419,6 +422,7 @@ public final class AgentCraftingStatusScreen extends CraftingStatusScreen {
             && (job == null || active || job.get("state").getAsString().equals("queued"));
     steeringInput.visible = steeringSend.visible = composerVisible;
     String id = active ? job.get("id").getAsString() : "";
+    if (!steeringJob.equals(id)) tableScroll.setCurrentScroll(0);
     steeringJob = id;
     steeringTurn = active && job.has("turn") ? job.get("turn").getAsString() : "";
     steeringDraft =
@@ -475,7 +479,7 @@ public final class AgentCraftingStatusScreen extends CraftingStatusScreen {
 
   @Override
   public void drawFG(GuiGraphics g, int x, int y, int mx, int my) {
-    var all = rows();
+    var all = tableRows;
     int scroll = tableScroll.getCurrentScroll();
     // The native renderer draws six rows; stop its input at the fourth visible row for this layout.
     var visible = composerVisible ? all.subList(0, Math.min(all.size(), (scroll + 4) * 3)) : all;
@@ -532,10 +536,26 @@ public final class AgentCraftingStatusScreen extends CraftingStatusScreen {
       if (key.isBlank() && job != null && job.has("question") && !job.get("question").isJsonNull())
         key = "steer_answer_first";
       if (steeringAmbiguous) key = "steer_ambiguous";
-      if (!key.isBlank())
-        g.drawString(
-            font, font.plainSubstrByWidth(label(key).getString(), 148), 65, 115, color, false);
+      steeringNotice = key.isBlank() ? "" : label(key).getString();
+      if (steeringNotice.isEmpty()) {
+        TerminalUi.counter(g, font, 213, 115, steeringInput.getValue().length(), 4000);
+      } else {
+        int start = 15 + font.width(label("steer_title"));
+        String text = TerminalUi.fit(font, steeringNotice, 213 - start);
+        g.drawString(font, text, 213 - font.width(text), 115, color, false);
+      }
     }
+  }
+
+  @Override
+  public void render(GuiGraphics g, int mx, int my, float delta) {
+    super.render(g, mx, my, delta);
+    if (composerVisible
+        && !steeringNotice.isEmpty()
+        && mx >= leftPos + 9
+        && mx < leftPos + 214
+        && my >= topPos + 113
+        && my < topPos + 125) drawTooltip(g, mx, my, List.of(Component.literal(steeringNotice)));
   }
 
   @Override

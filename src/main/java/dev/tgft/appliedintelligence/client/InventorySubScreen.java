@@ -1,6 +1,7 @@
 package dev.tgft.appliedintelligence.client;
 
 import static dev.tgft.appliedintelligence.client.TerminalExtension.*;
+import static dev.tgft.appliedintelligence.client.TerminalUi.*;
 
 import appeng.client.gui.AEBaseScreen;
 import appeng.client.gui.Icon;
@@ -19,9 +20,12 @@ import net.minecraft.world.inventory.Slot;
  * Real, synchronized player inventory slots, not duplicate card widgets or a virtual Skill store.
  */
 abstract class InventorySubScreen extends AEBaseScreen<MEStorageMenu> {
-  static final int WIDTH = 176, HEIGHT = 238, INK = 0xff413f54, MUTED = 0xff878fa5;
+  static final int WIDTH = 254, HEIGHT = 238;
+  static final int BLANK_X = 202, BLANK_Y = 155;
+  private InventorySubScreen otherEditor;
   final AEBaseScreen<? extends MEStorageMenu> parent;
-  Component status = label("physical_cards_hint");
+  Component status = label("card_editor_hint");
+  int statusColor = INFO;
 
   InventorySubScreen(AEBaseScreen<? extends MEStorageMenu> parent, String title) {
     super(
@@ -54,8 +58,8 @@ abstract class InventorySubScreen extends AEBaseScreen<MEStorageMenu> {
     slots.add("PLAYER_HOTBAR", hotbar);
     if (title.equals("skill_editor") || title.equals("task_editor")) {
       JsonObject blank = new JsonObject();
-      blank.addProperty("left", 146);
-      blank.addProperty("top", 88);
+      blank.addProperty("left", BLANK_X);
+      blank.addProperty("top", BLANK_Y);
       slots.add("BLANK_PATTERN", blank);
     }
     json.add("slots", slots);
@@ -81,7 +85,15 @@ abstract class InventorySubScreen extends AEBaseScreen<MEStorageMenu> {
     return all;
   }
 
-  final void sidebar(boolean skillSelected, boolean taskSelected, boolean submitSelected) {
+  private void switchEditor(boolean task) {
+    if (otherEditor == null) {
+      otherEditor = new CardEditorScreen(parent, task);
+      otherEditor.otherEditor = this;
+    }
+    switchToScreen(otherEditor);
+  }
+
+  final void sidebar(boolean taskSelected) {
     if (parent instanceof PatternEncodingTermScreen<?>) {
       addRenderableWidget(
           tab(
@@ -89,8 +101,10 @@ abstract class InventorySubScreen extends AEBaseScreen<MEStorageMenu> {
               "skill_editor",
               leftPos + WIDTH - 2,
               topPos + 23,
-              skillSelected,
-              () -> switchToScreen(new CardEditorScreen(parent, false))));
+              !taskSelected,
+              () -> {
+                if (taskSelected) switchEditor(false);
+              }));
       addRenderableWidget(
           tab(
               Icon.WHITE_ARROW_DOWN,
@@ -98,7 +112,9 @@ abstract class InventorySubScreen extends AEBaseScreen<MEStorageMenu> {
               leftPos + WIDTH - 2,
               topPos + 44,
               taskSelected,
-              () -> switchToScreen(new CardEditorScreen(parent, true))));
+              () -> {
+                if (!taskSelected) switchEditor(true);
+              }));
     }
     addRenderableWidget(
         tab(
@@ -119,8 +135,10 @@ abstract class InventorySubScreen extends AEBaseScreen<MEStorageMenu> {
     super.drawBG(g, x, y, mx, my, delta);
     for (Slot slot : inventorySlots()) {
       Icon.SLOT_BACKGROUND.getBlitter().dest(x + slot.x - 1, y + slot.y - 1).blit(g);
-      if (selected(slot))
-        g.fill(x + slot.x, y + slot.y, x + slot.x + 16, y + slot.y + 16, 0xfface9ff);
+      if (selected(slot)) {
+        g.fill(x + slot.x - 1, y + slot.y - 1, x + slot.x + 17, y + slot.y + 17, INFO);
+        g.fill(x + slot.x, y + slot.y, x + slot.x + 16, y + slot.y + 16, ACCENT);
+      }
     }
   }
 
@@ -130,15 +148,16 @@ abstract class InventorySubScreen extends AEBaseScreen<MEStorageMenu> {
 
   @Override
   public void drawFG(GuiGraphics g, int x, int y, int mx, int my) {
-    g.drawString(font, title, 8, 6, INK, false);
+    strip(g, 8, 120, WIDTH - 16, 16, statusColor);
+    g.drawString(font, fit(font, status.getString(), WIDTH - 26), 14, 124, statusColor, false);
+    g.fill(171, 142, 172, 231, 0x4450536c);
     g.drawString(font, label("physical_inventory"), 8, 144, INK, false);
-    g.drawString(font, font.plainSubstrByWidth(status.getString(), 158), 8, 132, MUTED, false);
   }
 
   @Override
   public void render(GuiGraphics g, int mx, int my, float delta) {
     super.render(g, mx, my, delta);
-    if (mx >= leftPos + 8 && mx < leftPos + 168 && my >= topPos + 129 && my < topPos + 142)
+    if (mx >= leftPos + 8 && mx < leftPos + WIDTH - 8 && my >= topPos + 120 && my < topPos + 136)
       drawTooltip(g, mx, my, List.of(status));
   }
 

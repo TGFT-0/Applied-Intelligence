@@ -38,10 +38,23 @@ final class NativeMultilineField extends MultiLineEditBox {
       }
       y += heights[row];
     }
+    TerminalUi.fieldInterior(g, getX(), getY(), getWidth(), getHeight(), active && isFocused());
   }
 
   @Override
-  protected void renderDecorations(GuiGraphics g) {}
+  protected int getMaxScrollAmount() {
+    return Math.max(0, getInnerHeight() + totalInnerPadding() - getHeight());
+  }
+
+  @Override
+  protected void renderDecorations(GuiGraphics g) {
+    int max = getMaxScrollAmount();
+    if (max == 0) return;
+    int track = getHeight() - 4;
+    int thumb = Math.max(4, track * track / (track + max));
+    int top = getY() + 2 + (int) ((track - thumb) * scrollAmount() / max);
+    g.fill(getRight() - 3, top, getRight() - 1, top + thumb, TerminalUi.ACCENT);
+  }
 
   @Override
   protected boolean scrollbarVisible() {
@@ -50,8 +63,10 @@ final class NativeMultilineField extends MultiLineEditBox {
 
   @Override
   public boolean keyPressed(int key, int scan, int modifiers) {
-    return active
-        && (super.keyPressed(key, scan, modifiers) || isFocused() && key != 256 && key != 258);
+    return visible
+        && active
+        && isFocused()
+        && (super.keyPressed(key, scan, modifiers) || key != 256 && key != 258);
   }
 
   @Override

@@ -4,7 +4,7 @@
 
 ## Cards and task patterns
 
-Open an editor from the Pattern Encoding Terminal's right mode bar. Place a blank pattern in the native pattern slot. Name the card before saving it.
+Open an editor from the Pattern Encoding Terminal's right mode bar. Place a blank pattern in the native pattern slot. Enter a name and text, then click **Encode**. The text field accepts multiple lines and up to 8,000 characters. Switching between editors keeps separate drafts until you return to the ME terminal.
 
 - A **Skill card** stores reusable instructions, such as “State the conclusion before explaining the reasons.”
 - A **task pattern** stores task text and a snapshot of selected Skills. Install it in a Pattern Provider beside an Agent Assembler.
@@ -53,7 +53,7 @@ AE2 still calculates crafting percentage from item output. Several CPUs with the
 
 ## Answer questions and add instructions
 
-Click **Needs input** in the crafting table to select a suggestion or enter text. Submit answers for all questions to continue the task. Returning to the list sends no empty answer. Ordinary text questions do not create answer forms.
+Click **Needs input** in the crafting table to select a suggestion or enter a multiline answer. The top bar marks the current and completed questions. The bottom row shows how many answers are missing. Submit answers for all questions to continue the task. Returning to the list sends no empty answer. Ordinary text questions do not create answer forms.
 
 The Agent's ten-minute execution timeout pauses while it waits for answers. CPU elapsed time continues.
 
@@ -63,7 +63,7 @@ The current window stores a separate draft for each task. CPU changes and questi
 
 ## Images and books
 
-Click **Images · N** in the crafting table to open the viewer. It supports thumbnails, previous/next controls, fit, 100%, wheel zoom, and drag controls.
+Click **Images · N** in the crafting table to open the viewer. Click a thumbnail or use the left and right arrow keys to switch images. Scroll to zoom around the pointer and drag to pan. Image dimensions and zoom appear at the top. Use the bottom controls to fit the image or show it at 100%.
 
 A result becomes a native written book when it enters your inventory. The book stores text and links to images on its attachment pages. Native book pages do not embed pictures. Conversion of multiple results needs one empty inventory slot. A full inventory keeps the result item unchanged.
 

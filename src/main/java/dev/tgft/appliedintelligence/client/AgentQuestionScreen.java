@@ -1,6 +1,7 @@
 package dev.tgft.appliedintelligence.client;
 
 import static dev.tgft.appliedintelligence.client.TerminalExtension.*;
+import static dev.tgft.appliedintelligence.client.TerminalUi.*;
 
 import appeng.client.Point;
 import appeng.client.gui.AEBaseScreen;
@@ -19,16 +20,17 @@ import net.minecraft.network.chat.Component;
 
 /** An AE2 generated dialog on the same open crafting menu. Closing it never answers a question. */
 final class AgentQuestionScreen extends AEBaseScreen<CraftingStatusMenu> {
-  private static final int WIDTH = 248, HEIGHT = 238, INK = 0xff413f54;
+  private static final int WIDTH = 248, HEIGHT = 238;
   private final AgentCraftingStatusScreen parent;
   private final String jobId;
   private final AgentQuestion request;
   private final Map<String, String> drafts = new LinkedHashMap<>();
   private final Scrollbar bodyScroll, optionScroll;
   private final List<AE2Button> options = new ArrayList<>();
-  private NativeTextField answer;
+  private List<net.minecraft.util.FormattedCharSequence> questionLines;
+  private NativeMultilineField answer;
   private AE2Button previous, next, submit;
-  private int page;
+  private int page, remaining;
   private long nextPoll, sentAt;
   private boolean sending, expired, offline;
   private Component status = Component.empty();
@@ -64,10 +66,10 @@ final class AgentQuestionScreen extends AEBaseScreen<CraftingStatusMenu> {
     widgets.add("verticalToolbar", toolbar);
     for (String[] values :
         List.of(
-            new String[] {"questionBodyScroll", "36", "50"},
-            new String[] {"questionOptionScroll", "96", "57"})) {
+            new String[] {"questionBodyScroll", "38", "50"},
+            new String[] {"questionOptionScroll", "92", "57"})) {
       var widget = new JsonObject();
-      widget.addProperty("left", 232);
+      widget.addProperty("left", 228);
       widget.addProperty("top", Integer.parseInt(values[1]));
       widget.addProperty("height", Integer.parseInt(values[2]));
       widgets.add(values[0], widget);
@@ -92,7 +94,7 @@ final class AgentQuestionScreen extends AEBaseScreen<CraftingStatusMenu> {
       var button =
           new AE2Button(
               leftPos + 8,
-              topPos + 96 + i * 20,
+              topPos + 92 + i * 20,
               218,
               18,
               Component.empty(),
@@ -103,10 +105,17 @@ final class AgentQuestionScreen extends AEBaseScreen<CraftingStatusMenu> {
               });
       options.add(addRenderableWidget(button));
     }
-    answer = new NativeTextField(font, leftPos + 10, topPos + 180, 218, label("question_answer"));
-    answer.setMaxLength(2000);
+    answer =
+        new NativeMultilineField(
+            font, leftPos + 8, topPos + 165, WIDTH - 16, 26, label("question_answer"));
+    answer.setCharacterLimit(2000);
+    resetScroll();
     answer.setValue(drafts.getOrDefault(current().id(), ""));
-    answer.setResponder(text -> drafts.put(current().id(), text));
+    answer.setValueListener(
+        text -> {
+          drafts.put(current().id(), text);
+          if (!expired && !sending) status = Component.empty();
+        });
     addRenderableWidget(answer);
     previous =
         addRenderableWidget(
@@ -123,24 +132,37 @@ final class AgentQuestionScreen extends AEBaseScreen<CraftingStatusMenu> {
                 leftPos + 66, topPos + 214, 54, 18, label("question_next"), b -> changePage(1)));
     submit =
         addRenderableWidget(
-            new AE2Button(
+            new PrimaryButton(
                 leftPos + 142, topPos + 214, 98, 18, label("question_send"), b -> send()));
-    resetScroll();
     nextPoll = 0;
   }
 
+  private int bodyRows() {
+    return current().options().isEmpty() ? 8 : 5;
+  }
+
   private void resetScroll() {
-    bodyScroll.setRange(
-        0, Math.max(0, font.split(Component.literal(current().question()), 216).size() - 5), 1);
+    questionLines = font.split(Component.literal(current().question()), 216);
+    int extra =
+        current().options().isEmpty()
+            ? 30 + (bodyRows() - Math.clamp(questionLines.size(), 3, bodyRows())) * 10
+            : (3 - Math.min(3, current().options().size())) * 20;
+    answer.setY(topPos + 165 - extra);
+    answer.setHeight(26 + extra);
+    bodyScroll.setHeight(bodyRows() * 10);
+    bodyScroll.setVisible(questionLines.size() > bodyRows());
+    optionScroll.setVisible(current().options().size() > options.size());
+    bodyScroll.setRange(0, Math.max(0, questionLines.size() - bodyRows()), 1);
     bodyScroll.setCurrentScroll(0);
     optionScroll.setRange(0, Math.max(0, current().options().size() - 3), 1);
     optionScroll.setCurrentScroll(0);
   }
 
   private void changePage(int delta) {
+    if (page + delta < 0 || page + delta >= request.questions().size()) return;
     page += delta;
-    answer.setValue(drafts.getOrDefault(current().id(), ""));
     resetScroll();
+    answer.setValue(drafts.getOrDefault(current().id(), ""));
   }
 
   private void send() {
@@ -196,7 +218,7 @@ final class AgentQuestionScreen extends AEBaseScreen<CraftingStatusMenu> {
   public void containerTick() {
     super.containerTick();
     long now = System.currentTimeMillis();
-    if (sending && now - sentAt > 10000) {
+    if (sending && !expired && now - sentAt > 10000) {
       sending = false;
       status = label("question_retry");
     }
@@ -214,12 +236,15 @@ final class AgentQuestionScreen extends AEBaseScreen<CraftingStatusMenu> {
     super.updateBeforeRender();
     previous.active = page > 0;
     next.active = page + 1 < request.questions().size();
-    submit.active =
-        !expired
-            && !sending
-            && request.questions().stream()
-                .allMatch(q -> !drafts.getOrDefault(q.id(), "").isBlank());
-    answer.setEditable(!expired && !sending);
+    previous.visible = next.visible = request.questions().size() > 1;
+    remaining =
+        (int)
+            request.questions().stream()
+                .filter(q -> drafts.getOrDefault(q.id(), "").isBlank())
+                .count();
+    submit.active = !expired && !sending && !offline && remaining == 0;
+    answer.active = !expired && !sending;
+    if (!answer.active) answer.setFocused(false);
     for (int i = 0; i < options.size(); i++) {
       int index = optionScroll.getCurrentScroll() + i;
       var button = options.get(i);
@@ -229,8 +254,7 @@ final class AgentQuestionScreen extends AEBaseScreen<CraftingStatusMenu> {
         var option = current().options().get(index);
         boolean selected = option.label().equals(answer.getValue());
         button.setMessage(
-            Component.literal(
-                (selected ? "● " : "") + font.plainSubstrByWidth(option.label(), 198)));
+            Component.literal((selected ? "● " : "") + fit(font, option.label(), 192)));
         button.setTooltip(
             Tooltip.create(Component.literal(option.label() + "\n" + option.description())));
       }
@@ -239,23 +263,51 @@ final class AgentQuestionScreen extends AEBaseScreen<CraftingStatusMenu> {
 
   @Override
   public void drawFG(GuiGraphics g, int x, int y, int mx, int my) {
-    g.drawString(font, title, 8, 6, INK, false);
-    String count = (page + 1) + "/" + request.questions().size();
-    g.drawString(font, count, 226 - font.width(count), 6, INK, false);
-    g.drawString(font, font.plainSubstrByWidth(current().header(), 216), 8, 22, INK, false);
-    var lines = font.split(Component.literal(current().question()), 216);
+    int total = request.questions().size();
+    header(g, font, 0, 0, WIDTH, title, (page + 1) + " / " + total);
+    for (int i = 0; i < total; i++) {
+      boolean done = !drafts.getOrDefault(request.questions().get(i).id(), "").isBlank();
+      int start = 5 + i * (WIDTH - 8) / total;
+      int end = 3 + (i + 1) * (WIDTH - 8) / total;
+      g.fill(start, 19, end, 21, i == page ? ACCENT : done ? READY : 0xff9699af);
+    }
+    g.drawString(font, fit(font, current().header(), WIDTH - 16), 8, 26, INFO, false);
+
     int start = bodyScroll.getCurrentScroll();
-    for (int i = start; i < Math.min(lines.size(), start + 5); i++)
-      g.drawString(font, lines.get(i), 8, 36 + (i - start) * 10, INK, false);
-    g.drawString(font, label("question_answer"), 8, 163, INK, false);
+    for (int i = start; i < Math.min(questionLines.size(), start + bodyRows()); i++)
+      g.drawString(font, questionLines.get(i), 8, 38 + (i - start) * 10, INK, false);
+    int labelY = answer.getY() - topPos - 11;
+    g.drawString(font, label("question_answer"), 8, labelY, INK, false);
+    counter(g, font, WIDTH - 8, labelY, answer.getValue().length(), 2000);
     var message = offline ? label("connection_lost") : status;
-    g.drawString(font, font.plainSubstrByWidth(message.getString(), 232), 8, 198, INK, false);
+    int color = sending ? INFO : ERROR;
+    if (message.getString().isBlank()) {
+      message = remaining == 0 ? label("question_ready") : label("question_remaining", remaining);
+      color = remaining == 0 ? READY : INFO;
+    }
+    strip(g, 8, 194, WIDTH - 16, 16, color);
+    g.drawString(font, fit(font, message.getString(), WIDTH - 26), 14, 198, color, false);
+  }
+
+  @Override
+  public void render(GuiGraphics g, int mx, int my, float delta) {
+    super.render(g, mx, my, delta);
+    if (mx < leftPos + 8 || mx >= leftPos + WIDTH - 8) return;
+    int y = my - topPos;
+    if (y >= 24 && y < 36 && font.width(current().header()) > WIDTH - 16)
+      drawTooltip(g, mx, my, List.of(Component.literal(current().header())));
+    if (y >= 194 && y < 210 && !offline && font.width(status) > WIDTH - 26)
+      drawTooltip(g, mx, my, List.of(status));
   }
 
   @Override
   public boolean mouseScrolled(double x, double y, double dx, double dy) {
+    if (answer.isMouseOver(x, y)) return answer.mouseScrolled(x, y, dx, dy);
     Point mouse = new Point((int) (x - leftPos), (int) (y - topPos));
-    return (mouse.getY() < 92 ? bodyScroll : optionScroll).onMouseWheel(mouse, dy);
+    if (mouse.getX() < 8 || mouse.getX() >= WIDTH - 8 || mouse.getY() < 25 || mouse.getY() >= 151)
+      return false;
+    var scroll = mouse.getY() < 90 || current().options().isEmpty() ? bodyScroll : optionScroll;
+    return scroll.isVisible() && scroll.onMouseWheel(mouse, dy);
   }
 
   @Override

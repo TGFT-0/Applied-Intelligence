@@ -1,14 +1,16 @@
 package dev.tgft.appliedintelligence.client;
 
 import static dev.tgft.appliedintelligence.client.TerminalExtension.*;
+import static dev.tgft.appliedintelligence.client.TerminalUi.*;
 
 import appeng.client.gui.AEBaseScreen;
 import appeng.client.gui.Icon;
+import appeng.client.gui.widgets.AE2Button;
 import appeng.menu.me.common.MEStorageMenu;
 import com.google.gson.*;
 import dev.tgft.appliedintelligence.AppliedIntelligence;
-import dev.tgft.appliedintelligence.Protocol;
 import dev.tgft.appliedintelligence.BoundedJson;
+import dev.tgft.appliedintelligence.Protocol;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import net.minecraft.client.gui.GuiGraphics;
@@ -19,7 +21,10 @@ import net.minecraft.world.item.component.CustomData;
 
 final class CardEditorScreen extends InventorySubScreen {
   private final boolean task;
-  private NativeTextField name, body;
+  private static final int BODY_LIMIT = 8000;
+  private NativeTextField name;
+  private NativeMultilineField body;
+  private AE2Button copy, save;
   private String nameDraft = "", bodyDraft = "";
   private int target = -1, savedSnapshotCount;
   private boolean skillsChanged;
@@ -33,55 +38,94 @@ final class CardEditorScreen extends InventorySubScreen {
   @Override
   protected void init() {
     super.init();
-    sidebar(!task, task, false);
+    sidebar(task);
     Protocol.ClientReceiver.receiver = this::receive;
-    name = new NativeTextField(font, leftPos + 10, topPos + 32, 154, label("card_name"));
+    name = new NativeTextField(font, leftPos + 10, topPos + 35, WIDTH - 22, label("card_name"));
     name.setMaxLength(64);
     name.setValue(nameDraft);
-    name.setResponder(value -> nameDraft = value);
+    name.setResponder(
+        value -> {
+          nameDraft = value;
+          edited();
+        });
     addRenderableWidget(name);
     body =
-        new NativeTextField(
-            font, leftPos + 10, topPos + 62, 154, label(task ? "task_body" : "skill_body"));
-    body.setMaxLength(8000);
+        new NativeMultilineField(
+            font,
+            leftPos + 8,
+            topPos + 59,
+            WIDTH - 16,
+            60,
+            label(task ? "task_body" : "skill_body"));
+    body.setCharacterLimit(BODY_LIMIT);
     body.setValue(bodyDraft);
-    body.setResponder(value -> bodyDraft = value);
+    body.setValueListener(
+        value -> {
+          bodyDraft = value;
+          edited();
+        });
     addRenderableWidget(body);
-    // Reuse the actual blank-pattern input slot from AE2's encoding menu.
-    var encode = iconButton(Icon.WHITE_ARROW_DOWN, "encode_named_card", () -> save(false), true);
-    encode.setPosition(leftPos + 146, topPos + 110);
-    addRenderableWidget(encode);
-    var clear =
-        iconButton(
-            Icon.CLEAR,
-            "new_card",
-            () -> {
-              target = -1;
-              skills.clear();
-              skillsChanged = false;
-              savedSnapshotCount = 0;
-              name.setValue("");
-              body.setValue("");
-              status = label("card_editor_hint");
-            },
-            true);
-    clear.setPosition(leftPos + 123, topPos + 110);
-    addRenderableWidget(clear);
-    if (!task) {
-      var copy = iconButton(Icon.COPY_MODE_ON, "copy_skill", () -> save(true), true);
-      copy.setPosition(leftPos + 102, topPos + 110);
-      addRenderableWidget(copy);
-    }
-    status = label("card_editor_hint");
+
+    action(
+        task ? 193 : 173,
+        "new_card",
+        () -> {
+          target = -1;
+          skills.clear();
+          skillsChanged = false;
+          savedSnapshotCount = 0;
+          name.setValue("");
+          body.setValue("");
+          feedback("card_editor_hint", INFO);
+          setFocused(name);
+        });
+    if (!task) copy = action(193, "card_copy", () -> save(true));
+    save =
+        addRenderableWidget(
+            new PrimaryButton(
+                leftPos + 175, topPos + 213, 71, 18, label("card_encode"), b -> save(false)));
+  }
+
+  private AE2Button action(int y, String key, Runnable action) {
+    return addRenderableWidget(
+        new AE2Button(leftPos + 175, topPos + y, 71, 18, label(key), b -> action.run()));
+  }
+
+  private void feedback(String key, int color) {
+    status = label(key);
+    statusColor = color;
+  }
+
+  private void edited() {
+    if (statusColor != INFO) feedback("card_editor_hint", INFO);
+  }
+
+  @Override
+  protected void updateBeforeRender() {
+    super.updateBeforeRender();
+    save.setMessage(label(target < 0 ? "card_encode" : "card_save"));
+    if (copy != null) copy.active = target >= 0;
+  }
+
+  @Override
+  public boolean mouseScrolled(double x, double y, double dx, double dy) {
+    if (body.isMouseOver(x, y)) return body.mouseScrolled(x, y, dx, dy);
+    return super.mouseScrolled(x, y, dx, dy);
   }
 
   private void save(boolean copy) {
     if (name.getValue().isBlank()) {
-      status = label("card_name_required");
+      feedback("card_name_required", ERROR);
+      setFocused(name);
+      return;
+    }
+    if (body.getValue().isBlank()) {
+      feedback("invalid_text", ERROR);
+      setFocused(body);
       return;
     }
     if (copy && target < 0) {
-      status = label("select_skill");
+      feedback("select_skill", ERROR);
       return;
     }
     JsonObject data = new JsonObject();
@@ -112,26 +156,27 @@ final class CardEditorScreen extends InventorySubScreen {
           skills.clear();
           skillsChanged = false;
           try {
-            savedSnapshotCount =
-                BoundedJson.array(tag.getString("skills"), 24000, 1).size();
+            savedSnapshotCount = BoundedJson.array(tag.getString("skills"), 24000, 1).size();
           } catch (RuntimeException ignored) {
             savedSnapshotCount = 0;
           }
         }
         status = label("editing_physical_card", stack.getHoverName());
+        statusColor = INFO;
         return;
       }
       if (task && stack.is(AppliedIntelligence.SKILL.get())) {
         int index = slot.getSlotIndex();
         if (!skills.remove(index)) {
           if (skills.size() >= 9) {
-            status = label("too_many_skills");
+            feedback("too_many_skills", ERROR);
             return;
           }
           skills.add(index);
         }
         skillsChanged = true;
         status = label("physical_skills_selected", skills.size());
+        statusColor = INFO;
         return;
       }
     }
@@ -146,33 +191,56 @@ final class CardEditorScreen extends InventorySubScreen {
   private void receive(String raw) {
     try {
       JsonObject value = JsonParser.parseString(raw).getAsJsonObject();
-      if (value.has("error_key")) status = label(value.get("error_key").getAsString());
-      if (value.has("message_key")) status = label("saved_physical_card");
+      if (value.has("error_key")) feedback(value.get("error_key").getAsString(), ERROR);
+      if (value.has("message_key")) feedback("saved_physical_card", READY);
     } catch (RuntimeException e) {
-      status = label("invalid_server_response");
+      feedback("invalid_server_response", ERROR);
     }
   }
 
   @Override
   public void drawBG(GuiGraphics g, int x, int y, int mx, int my, float delta) {
     super.drawBG(g, x, y, mx, my, delta);
-    Icon.SLOT_BACKGROUND.getBlitter().dest(x + 145, y + 87).blit(g);
+    Icon.SLOT_BACKGROUND.getBlitter().dest(x + BLANK_X - 1, y + BLANK_Y - 1).blit(g);
   }
 
   @Override
   public void drawFG(GuiGraphics g, int x, int y, int mx, int my) {
     super.drawFG(g, x, y, mx, my);
-    g.drawString(font, label("card_name"), 8, 19, INK, false);
+    header(
+        g,
+        font,
+        0,
+        0,
+        WIDTH,
+        title,
+        label(target < 0 ? "card_create_mode" : "card_edit_mode").getString());
+    g.drawString(font, label("card_name"), 8, 23, INK, false);
     g.drawString(font, label(task ? "task_body" : "skill_body"), 8, 49, INK, false);
+    counter(g, font, WIDTH - 8, 49, bodyDraft.length(), BODY_LIMIT);
+    var blank = label("physical_blank_input");
+    g.drawString(font, blank, BLANK_X + 8 - font.width(blank) / 2, 144, INK, false);
+    if (task) {
+      boolean keeping = target >= 0 && !skillsChanged;
+      var count =
+          label(
+              keeping ? "card_kept_skills" : "card_skill_count",
+              keeping ? savedSnapshotCount : skills.size());
+      g.drawString(font, count, 168 - font.width(count), 144, INFO, false);
+    }
+  }
 
-    var hint =
-        task
-            ? label(
-                target >= 0 && !skillsChanged ? "preserved_snapshots" : "physical_skills_selected",
-                target >= 0 && !skillsChanged ? savedSnapshotCount : skills.size())
-            : label("select_physical_skill");
-    var lines = font.split(hint, 118);
-    for (int i = 0; i < Math.min(2, lines.size()); i++)
-      g.drawString(font, lines.get(i), 8, 83 + i * 10, INK, false);
+  @Override
+  public void render(GuiGraphics g, int mx, int my, float delta) {
+    super.render(g, mx, my, delta);
+    if (mx >= leftPos + 8 && mx < leftPos + 168 && my >= topPos + 141 && my < topPos + 154) {
+      var hint =
+          !task
+              ? label("select_physical_skill")
+              : target >= 0 && !skillsChanged
+                  ? label("preserved_snapshots", savedSnapshotCount)
+                  : label("card_pick_skills");
+      drawTooltip(g, mx, my, java.util.List.of(hint));
+    }
   }
 }

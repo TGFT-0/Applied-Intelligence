@@ -226,18 +226,24 @@ public final class ImageViewerScreen extends Screen {
   public void render(GuiGraphics g, int mx, int my, float partial) {
     renderTransparentBackground(g);
     BackgroundGenerator.draw(panelWidth, panelHeight, g, left, top);
-    g.drawString(font, title, left + 8, top + 6, 0xff413f54, false);
+
     var e = entry();
     String count = e == null ? "" : (index + 1) + " / " + images.size();
-    g.drawString(
-        font, count, left + panelWidth - 8 - font.width(count), top + 6, 0xff413f54, false);
-    g.drawString(
-        font,
-        e == null ? "" : font.plainSubstrByWidth(e.get("name").getAsString(), panelWidth - 16),
-        left + 8,
-        top + 21,
-        0xff413f54,
-        false);
+    TerminalUi.header(g, font, left, top, panelWidth, title, count);
+    if (e != null) {
+      String size = e.get("width").getAsInt() + " × " + e.get("height").getAsInt();
+      String percent = Math.round(100 * fit(e) * zoom * minecraft.getWindow().getGuiScale()) + "%";
+      String details = size + "  ·  " + percent;
+      int right = panelWidth - 8 - font.width(details);
+      g.drawString(
+          font,
+          TerminalUi.fit(font, e.get("name").getAsString(), right - 14),
+          left + 8,
+          top + 23,
+          TerminalUi.INK,
+          false);
+      g.drawString(font, details, left + right, top + 23, TerminalUi.INFO, false);
+    }
     int x = left + 8, y = top + 36, w = panelWidth - 16, h = panelHeight - 100;
     g.fill(x - 1, y - 1, x + w + 1, y + h + 1, 0xff66667e);
     g.fill(x, y, x + w, y + h, 0xff252635);
@@ -268,8 +274,13 @@ public final class ImageViewerScreen extends Screen {
           0xffdddde6);
     if (images != null)
       for (int i = 0; i < images.size(); i++) {
-        int tx = left + 8 + i * 34, ty = top + panelHeight - 56;
-        g.fill(tx - 1, ty - 1, tx + 31, ty + 23, i == index ? 0xff8eeaff : 0xff66667e);
+        int tx = thumbnailX(i), ty = top + panelHeight - 56;
+        g.fill(
+            tx - 1,
+            ty - 1,
+            tx + 31,
+            ty + 23,
+            i == index ? TerminalUi.ACCENT : thumbnailAt(mx, my) == i ? 0xffffffff : 0xff66667e);
         g.fill(tx, ty, tx + 30, ty + 22, 0xff252635);
         var image = images.get(i).getAsJsonObject();
         var texture = textures.get(image.get("id").getAsString());
@@ -286,16 +297,36 @@ public final class ImageViewerScreen extends Screen {
     super.render(g, mx, my, partial);
   }
 
+  // Keep all eight previews inside the frame at the smallest vanilla GUI size.
+  private int thumbnailX(int i) {
+    int gap = Math.min(34, (panelWidth - 12) / images.size());
+    return left + (panelWidth - (images.size() - 1) * gap - 30) / 2 + i * gap;
+  }
+
+  private int thumbnailAt(double x, double y) {
+    if (images == null || y < top + panelHeight - 57 || y >= top + panelHeight - 33) return -1;
+    for (int i = 0; i < images.size(); i++)
+      if (x >= thumbnailX(i) - 1 && x < thumbnailX(i) + 31) return i;
+    return -1;
+  }
+
   @Override
   public boolean mouseClicked(double x, double y, int b) {
-    if (b == 0 && images != null && y >= top + panelHeight - 57 && y < top + panelHeight - 32) {
-      int i = (int) (x - left - 8) / 34;
-      if (x >= left + 8 && i < images.size()) {
-        select(i);
-        return true;
-      }
+    int hit = thumbnailAt(x, y);
+    if (b == 0 && hit >= 0) {
+      select(hit);
+      return true;
     }
     return super.mouseClicked(x, y, b);
+  }
+
+  @Override
+  public boolean keyPressed(int key, int scan, int modifiers) {
+    if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT || key == org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT) {
+      select(index + (key == org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT ? -1 : 1));
+      return true;
+    }
+    return super.keyPressed(key, scan, modifiers);
   }
 
   private boolean canvas(double x, double y) {
@@ -308,7 +339,12 @@ public final class ImageViewerScreen extends Screen {
   @Override
   public boolean mouseScrolled(double x, double y, double dx, double dy) {
     if (canvas(x, y) && entry() != null) {
+      double previousZoom = zoom;
       zoom = Math.clamp(zoom * Math.pow(1.15, dy), 0.1, Math.max(16, 1 / fit(entry())));
+      // Hold the image pixel under the pointer steady, subject to the canvas bounds.
+      double ratio = zoom / previousZoom;
+      panX += (x - left - panelWidth / 2.0 - panX) * (1 - ratio);
+      panY += (y - top - (panelHeight / 2.0 - 14) - panY) * (1 - ratio);
       return true;
     }
     return super.mouseScrolled(x, y, dx, dy);

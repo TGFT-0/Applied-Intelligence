@@ -15,6 +15,7 @@ final class NativeTextField extends EditBox {
     super(font, x, y, width, 10, title);
     setBordered(false);
     setTextColor(0xfff2f2f2);
+    setTextColorUneditable(0xffced0dc);
   }
 
   @Override
@@ -35,6 +36,8 @@ final class NativeTextField extends EditBox {
     texture.copy().src(0, sy, 1, 12).dest(getX() - 2, getY() - 2).blit(g);
     texture.copy().src(1, sy, 126, 12).dest(getX() - 1, getY() - 2, getWidth() + 4, 12).blit(g);
     texture.copy().src(127, sy, 1, 12).dest(getX() + getWidth() + 3, getY() - 2).blit(g);
+    TerminalUi.fieldInterior(
+        g, getX() - 2, getY() - 2, getWidth() + 6, 12, writable && isFocused());
     super.renderWidget(g, mx, my, delta);
   }
 }
